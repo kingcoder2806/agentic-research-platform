@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Local data (uploaded/private documents never go in git)
+data/
+evals/results/*.local.*
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

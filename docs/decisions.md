@@ -1,0 +1,47 @@
+# Architecture decisions
+
+Format: context → alternatives → decision → consequences → revisit when.
+
+## D1 — PostgreSQL is the source of truth for documents and chunks (M0, agreed)
+- **Context:** Chunks live in two stores: Postgres (records) and Pinecone (vectors).
+- **Alternatives:** Pinecone holds text + metadata as the only store.
+- **Decision:** Postgres stores canonical document and chunk records (text, source, page/section, content hash, stable chunk ID). Pinecone stores vectors keyed by the same chunk ID plus only the metadata needed for filtering.
+- **Consequences:** The vector index can be rebuilt from Postgres, e.g. after an embedding-model change. Citation IDs are validated against Postgres. Cost: two stores to keep consistent, so M1 must test partial failures and deletion across both.
+- **Revisit when:** never likely; possibly if pgvector replaces Pinecone, which would collapse the two stores into one.
+
+## D2 — Providers: OpenAI embeddings; Claude or OpenAI for generation (M0, tentative)
+- **Context:** The embedding model fixes the Pinecone index dimension and metric; changing it means re-embedding everything. Anthropic does not offer an embedding model.
+- **Alternatives:** local sentence-transformers model (free, adds PyTorch, lower quality); Pinecone integrated inference (least code, but hides the vectors and couples us to Pinecone).
+- **Decision:** OpenAI hosted embeddings (model, dimension and price to be verified against official docs at the start of M1). Generation via Claude or OpenAI through one small module; choose the default in M2. Pinecone serverless, free Starter tier, cosine metric.
+- **Consequences:** Small per-call cost and network dependency; unit tests must mock providers.
+- **Budget:** $5/month across providers (set by the user on 2026-12-12; set as a hard limit in each billing dashboard). Will be raised as needed.
+- **Revisit when:** evaluation (M3/M8) shows retrieval quality is limited by the embedding model, or costs exceed budget.
+
+## D3 — Tooling: uv + lockfile, Ruff, pytest, Python 3.12 (M0)
+- **Decision:** `uv` manages the interpreter (`.python-version`) and dependencies (`uv.lock`); CI runs `uv sync --locked` so a stale lockfile fails the build. The project is not installed as a package (no build backend); pytest uses `pythonpath = ["."]`.
+- **Consequences:** Reproducible installs. `importlib.metadata` cannot read the project's version, which is why `/health` reports the environment instead.
+- **Revisit when:** we need to distribute the backend as a package or need a CLI entry point.
+
+## D4 — Configuration via pydantic-settings (M0)
+- **Decision:** One typed `Settings` class (`backend/config.py`) reads environment variables and `.env`. API keys are `SecretStr | None`, optional until a milestone needs them.
+- **Consequences:** Typos in variable values fail at startup, but a missing key is only noticed when it is used. Revisit: validate required keys at startup once features depend on them.
+
+## D5 — Persistence access: SQLAlchemy 2.0 + Alembic migrations (planned for M1)
+- **Alternative:** raw `psycopg` with hand-written SQL files.
+- **Decision:** Versioned Alembic migrations. Tables are created in M1, not M0.
+
+## D6 — Document identity is the file path (M1, agreed)
+- **Context:** Re-ingestion must not create duplicates, so we need to know when two files are "the same document".
+- **Alternatives:** content-based identity (an edited file becomes a new document, and old versions stay searchable until deleted).
+- **Decision:** `document_id = uuid5(namespace, absolute_path)`. The content hash (SHA-256 of the bytes) only detects changes: same path with a new hash means replace the document's chunks.
+- **Consequences:** Deterministic IDs, so Postgres and Pinecone agree without a lookup. Moving or renaming a file makes it a new document, and the old one must be deleted explicitly. Identical files at two paths are stored twice.
+- **Revisit when:** documents come from uploads or URLs rather than local paths (M6/M7), at which point identity becomes (user, upload name) or similar.
+
+## D7 — Structure-aware chunking (M1, agreed; implemented in interval 2)
+- **Decision:** Split on headings and paragraphs first, then pack the pieces into chunks of about 400–500 tokens with about 50 tokens of overlap. Both values are configurable.
+- **Alternative:** fixed token windows (simpler, but they cut mid-sentence and mix sections).
+- **Revisit when:** M3 measurements compare chunk sizes and strategies.
+
+## D8 — Ingestion status + retry semantics (M1)
+- **Decision:** `documents.status` is one of pending, indexed or failed. A file is skipped only if its hash matches **and** its status is `indexed`. Same hash but not indexed means retry.
+- **Why:** otherwise a run that crashed after writing Postgres but before finishing Pinecone would be skipped forever.
