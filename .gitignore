@@ -19,3 +19,6 @@ evals/results/*.local.*
 .DS_Store
 .idea/
 .vscode/
+
+# macOS Finder location files (created by dragging folders)
+*.fileloc
