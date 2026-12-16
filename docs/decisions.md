@@ -38,10 +38,16 @@ Format: context → alternatives → decision → consequences → revisit when.
 - **Revisit when:** documents come from uploads or URLs rather than local paths (M6/M7), at which point identity becomes (user, upload name) or similar.
 
 ## D7 — Structure-aware chunking (M1, agreed; implemented in interval 2)
-- **Decision:** Split on headings and paragraphs first, then pack the pieces into chunks of about 400–500 tokens with about 50 tokens of overlap. Both values are configurable.
+- **Decision:** Split on headings and paragraphs first (then sentences, then raw tokens as a last resort), and pack the pieces into chunks of up to 450 tokens (cl100k_base). Each new chunk starts with up to 50 tokens of whole sentences from the previous one. Chunks never cross a section or page boundary. A final leftover under 50 tokens is merged into the previous chunk, which may then exceed the maximum by up to 50 tokens. All values are configurable.
 - **Alternative:** fixed token windows (simpler, but they cut mid-sentence and mix sections).
 - **Revisit when:** M3 measurements compare chunk sizes and strategies.
 
 ## D8 — Ingestion status + retry semantics (M1)
 - **Decision:** `documents.status` is one of pending, indexed or failed. A file is skipped only if its hash matches **and** its status is `indexed`. Same hash but not indexed means retry.
 - **Why:** otherwise a run that crashed after writing Postgres but before finishing Pinecone would be skipped forever.
+
+## D9 — Chunks are prefixed with their section heading (M1)
+- **Context:** A chunk from the middle of a section ("They last about 10 years...") loses its topic.
+- **Decision:** Every chunk of a Markdown section starts with `<heading>\n\n`. The parser therefore does not keep the heading line in the section text, which avoids duplicating it. The heading is also stored in `chunks.section`.
+- **Consequences:** Better retrieval for chunks that rely on context, at a cost of a few tokens per chunk. Stored chunk text is no longer a verbatim slice of the source. Only the nearest heading is used, not the full path (H1 > H2 > H3).
+- **Revisit when:** evaluation (M3) shows the full heading path would help.

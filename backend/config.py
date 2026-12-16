@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +20,25 @@ class Settings(BaseSettings):
     pinecone_api_key: SecretStr | None = None
 
     database_url: str = "postgresql+psycopg://localhost:5432/research_platform"
+
+    # Chunking (decision D7). Sizes are in tokens, counted with the embedding model's tokenizer.
+    chunk_max_tokens: int = 450
+    chunk_overlap_tokens: int = 50
+    chunk_min_tokens: int = 50  # smaller leftovers are merged into the previous chunk
+
+    # Embeddings (decision D2). The Pinecone index dimension must equal embedding_dimensions.
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
+    embedding_batch_size: int = 100  # API allows up to 2048 inputs / 300k tokens per request
+    embedding_max_tokens_per_run: int = 200_000  # budget guard: about $0.004 at $0.02 per 1M tokens
+
+    @model_validator(mode="after")
+    def _check_chunk_sizes(self) -> "Settings":
+        if not 0 <= self.chunk_overlap_tokens < self.chunk_max_tokens:
+            raise ValueError("chunk_overlap_tokens must be >= 0 and < chunk_max_tokens")
+        if not 0 <= self.chunk_min_tokens < self.chunk_max_tokens:
+            raise ValueError("chunk_min_tokens must be >= 0 and < chunk_max_tokens")
+        return self
 
 
 @lru_cache

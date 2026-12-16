@@ -63,7 +63,9 @@ def _parse_markdown(text: str) -> list[Section]:
         match = None if in_fence else _HEADING.match(line)
         if match:
             sections.append(Section("\n".join(lines), heading=heading))
-            heading, lines = match.group(2), [line]
+            # The heading line itself is not kept in the text: the chunker prefixes every
+            # chunk of this section with the heading (decision D9).
+            heading, lines = match.group(2), []
         else:
             lines.append(line)
     sections.append(Section("\n".join(lines), heading=heading))

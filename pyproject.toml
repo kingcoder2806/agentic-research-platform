@@ -5,10 +5,12 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.165.2",
+    "openai>=3.68.0",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
     "pypdf>=7.3.1",
     "sqlalchemy>=2.1.10",
+    "tiktoken>=0.14.0",
     "uvicorn[standard]>=0.56.0",
 ]
 
@@ -22,6 +24,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Tests that call paid external APIs are skipped unless selected: uv run pytest -m integration
+addopts = "-m 'not integration'"
+markers = ["integration: calls real external services (costs money, needs API keys)"]
 
 [tool.ruff]
 line-length = 100
