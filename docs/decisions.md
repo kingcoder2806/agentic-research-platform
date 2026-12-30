@@ -51,3 +51,11 @@ Format: context → alternatives → decision → consequences → revisit when.
 - **Decision:** Every chunk of a Markdown section starts with `<heading>\n\n`. The parser therefore does not keep the heading line in the section text, which avoids duplicating it. The heading is also stored in `chunks.section`.
 - **Consequences:** Better retrieval for chunks that rely on context, at a cost of a few tokens per chunk. Stored chunk text is no longer a verbatim slice of the source. Only the nearest heading is used, not the full path (H1 > H2 > H3).
 - **Revisit when:** evaluation (M3) shows the full heading path would help.
+
+## D10 — Write order and stale-vector cleanup (M1, agreed)
+- **Context:** One ingestion run writes to two stores that cannot share a transaction. An edited document can shrink (10 chunks become 7), leaving stale vectors behind.
+- **Decision (write order):** parse, chunk and embed first, with nothing written. Then one Postgres transaction (document `pending`, chunks replaced). Then Pinecone upsert and stale cleanup. Then `indexed`. Any Pinecone failure marks the document `failed` and re-raises, and the next run retries (D8).
+- **Decision (stale cleanup):** after upserting, list Pinecone IDs with the prefix `<document_id>:` and delete those not in the new chunk set.
+- **Alternatives:** write Postgres before embedding (a failed embed leaves the document half-updated); read old IDs from Postgres before replacing them (a crash after the commit loses track, leaving orphan vectors forever); delete all vectors then upsert (the document can't be searched during the update, or at all if the upsert fails).
+- **Consequences:** Crash-safe and self-healing on retry, at the cost of one extra list call per update. Between the Postgres commit and the Pinecone upsert there is a short window where a vector's text in Postgres is already the new version; vector metadata carries `content_hash` so retrieval (M2) can detect and drop such mismatches. Listing is eventually consistent, but that's harmless here: we only delete IDs that are *not* in the new set.
+- **Revisit when:** documents get very large (listing thousands of IDs per update), or ingestion becomes concurrent (two runs on the same document would need a lock).

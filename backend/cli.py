@@ -1,0 +1,125 @@
+"""Command-line interface for ingestion (HTTP endpoints come in M6).
+
+uv run python -m backend.cli create-index
+uv run python -m backend.cli ingest tests/fixtures            # files or folders
+uv run python -m backend.cli list
+uv run python -m backend.cli show <document_id>
+"""
+
+import argparse
+import logging
+import sys
+import uuid
+from pathlib import Path
+
+from sqlalchemy import func, select
+
+from backend.config import get_settings
+from backend.db import SessionLocal
+from backend.ingestion.embeddings import OpenAIEmbedder
+from backend.ingestion.pipeline import ingest_file
+from backend.ingestion.source import SUPPORTED_TYPES
+from backend.ingestion.vector_store import PineconeVectorStore, ensure_index
+from backend.models import Chunk, Document
+
+
+def _expand(paths: list[str]) -> list[Path]:
+    files: list[Path] = []
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            files += sorted(
+                p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in SUPPORTED_TYPES
+            )
+        else:
+            files.append(path)
+    return files
+
+
+def cmd_create_index(_: argparse.Namespace) -> int:
+    print(ensure_index(get_settings()))
+    return 0
+
+
+def cmd_ingest(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    embedder = OpenAIEmbedder.from_settings(settings)
+    vector_store = PineconeVectorStore.from_settings(settings)
+    failures = 0
+    with SessionLocal() as session:
+        for path in _expand(args.paths):
+            try:
+                result = ingest_file(
+                    path,
+                    session=session,
+                    embedder=embedder,
+                    vector_store=vector_store,
+                    settings=settings,
+                )
+                extra = (
+                    f", {result.stale_vectors_deleted} stale vectors deleted"
+                    if result.stale_vectors_deleted
+                    else ""
+                )
+                print(f"{result.action:>9}  {result.chunk_count:>3} chunks  {path}{extra}")
+            except Exception as exc:  # one bad file must not stop the rest
+                failures += 1
+                print(f"{'error':>9}  {path}: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def cmd_list(_: argparse.Namespace) -> int:
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(Document, func.count(Chunk.id))
+            .outerjoin(Chunk)
+            .group_by(Document.id)
+            .order_by(Document.source)
+        ).all()
+    for document, chunk_count in rows:
+        print(f"{document.id}  {document.status:<8} {chunk_count:>3} chunks  {document.source}")
+    if not rows:
+        print("No documents ingested yet.")
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    with SessionLocal() as session:
+        document = session.get(Document, uuid.UUID(args.document_id))
+        if document is None:
+            print(f"No document {args.document_id}", file=sys.stderr)
+            return 1
+        print(f"{document.source}  status={document.status}  hash={document.content_hash[:12]}…")
+        for chunk in document.chunks:
+            where = f"page {chunk.page}" if chunk.page else f"section {chunk.section!r}"
+            print(f"\n--- {chunk.id}  ({chunk.token_count} tokens, {where})\n{chunk.text}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="backend.cli")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("create-index", help="create the Pinecone index if missing")
+    ingest = commands.add_parser("ingest", help="ingest files or folders")
+    ingest.add_argument("paths", nargs="+")
+    commands.add_parser("list", help="list ingested documents")
+    show = commands.add_parser("show", help="show a document's chunks")
+    show.add_argument("document_id")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=get_settings().log_level, format="%(levelname)s %(name)s: %(message)s"
+    )
+    for noisy in ("httpx", "httpx2", "pinecone", "openai"):  # per-request logs drown out our own
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    handlers = {
+        "create-index": cmd_create_index,
+        "ingest": cmd_ingest,
+        "list": cmd_list,
+        "show": cmd_show,
+    }
+    return handlers[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

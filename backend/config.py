@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 100  # API allows up to 2048 inputs / 300k tokens per request
     embedding_max_tokens_per_run: int = 200_000  # budget guard: about $0.004 at $0.02 per 1M tokens
 
+    # Pinecone (serverless). Free Starter plan: AWS us-east-1.
+    pinecone_index_name: str = "research-platform"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
+    pinecone_namespace: str = "documents"  # one namespace for now; per-user isolation comes in M6
+
     @model_validator(mode="after")
     def _check_chunk_sizes(self) -> "Settings":
         if not 0 <= self.chunk_overlap_tokens < self.chunk_max_tokens:

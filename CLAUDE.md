@@ -40,5 +40,7 @@ Understanding the engineering decisions matters more than shipping features.
 - Docker / Kubernetes (O1–O3): strictly optional, explicit opt-in only.
 - No paid cloud infrastructure. Discuss budget before any paid API tier usage.
 - No commits, pushes, or destructive commands without approval.
+- Commit messages: professional and detailed. Imperative summary line (~50–72 chars), blank line,
+  then a body explaining what changed and why (key design decisions, behaviour, tests run).
 - Keep it simple: no unnecessary abstractions, microservices, or multi-agent complexity.
 - Explain any new dependency before adding it.
