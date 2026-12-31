@@ -17,8 +17,8 @@ from sqlalchemy import func, select
 from backend.config import get_settings
 from backend.db import SessionLocal
 from backend.ingestion.embeddings import OpenAIEmbedder
-from backend.ingestion.pipeline import ingest_file
-from backend.ingestion.source import SUPPORTED_TYPES
+from backend.ingestion.pipeline import delete_document, ingest_file
+from backend.ingestion.source import SUPPORTED_TYPES, document_id_for
 from backend.ingestion.vector_store import PineconeVectorStore, ensure_index
 from backend.models import Chunk, Document
 
@@ -34,6 +34,15 @@ def _expand(paths: list[str]) -> list[Path]:
         else:
             files.append(path)
     return files
+
+
+def resolve_document_id(value: str) -> uuid.UUID:
+    """Accept a document ID or a file path. A path is hashed the same way ingestion does it,
+    so a document can be deleted after its file was moved or removed from disk."""
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return document_id_for(str(Path(value).expanduser().resolve()))
 
 
 def cmd_create_index(_: argparse.Namespace) -> int:
@@ -96,6 +105,22 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_delete(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    vector_store = PineconeVectorStore.from_settings(settings)
+    document_id = resolve_document_id(args.document)
+    with SessionLocal() as session:
+        result = delete_document(document_id, session=session, vector_store=vector_store)
+    if result.found:
+        print(f"Deleted {result.source} ({result.vectors_deleted} vectors)")
+    else:
+        print(
+            f"No document {document_id} in Postgres; "
+            f"cleaned up {result.vectors_deleted} orphan vector IDs"
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="backend.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -105,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("list", help="list ingested documents")
     show = commands.add_parser("show", help="show a document's chunks")
     show.add_argument("document_id")
+    remove = commands.add_parser("delete", help="delete a document from both stores")
+    remove.add_argument("document", help="document ID or file path")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -117,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         "ingest": cmd_ingest,
         "list": cmd_list,
         "show": cmd_show,
+        "delete": cmd_delete,
     }
     return handlers[args.command](args)
 

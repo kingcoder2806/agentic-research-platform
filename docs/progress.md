@@ -48,3 +48,17 @@
 - Real run (2026-12-27): created index `research-platform` (1536, cosine, aws/us-east-1, Starter). Ingested 3 fixtures → 6 chunks, 117 embedding tokens. The second run was all `unchanged` with no API calls. Pinecone IDs == Postgres chunk IDs (6/6).
 - Q1 (single transaction) correct and complete: a commit after the delete makes it permanent, so a failed insert can't be rolled back (data loss until retry), and searches between the commits find no text for vectors Pinecone still returns. Named atomicity. Small addition: *isolation* is why other sessions never see the in-between state (Postgres default READ COMMITTED).
 - Q2 (call-count test + fakes) correct and thorough: the outcome check alone misses wasted calls; fakes give cost, speed, reliability, determinism, failure simulation and no-credential CI; unit tests vs integration tests. Addition: fakes can drift from real behaviour (our fake doesn't model eventual consistency or null-metadata rejection), which is why the integration tests exist. Practise the short spoken version of answers.
+
+#### M1 interval 4 — delete across both stores
+- Status: complete (Q1 answered; Q2 on idempotency waived by the user on 2026-12-31)
+- Implemented: `delete_document()` (Pinecone first, then Postgres; ID union; idempotent); CLI `delete <id|path>`; listing-delay simulation (`hidden`) in the fake vector store.
+- Files: `backend/ingestion/pipeline.py`, `backend/cli.py`, `tests/test_delete.py`, `tests/test_pipeline.py`, `docs/setup.md`, `docs/decisions.md` (D11)
+- Tests run and results: 59 passed, 2 deselected. Mutation checks: listing-only IDs → the listing-delay test fails; Postgres-first order → the failed-delete-retry test fails. Ruff clean.
+- M1 acceptance (real Postgres + Pinecone, 2026-12-31): a fresh process listed the 3 documents ingested on 2026-12-27 (persisted across restarts); re-ingest → all unchanged; delete sample.txt by path → 5/5 chunks/vectors, identical; delete again → no-op; re-ingest → 6/6 identical.
+- Q1 (delete order) partly correct: knew Pinecone goes first and that leftover vectors remain if Postgres is deleted first. Gaps: didn't explain why a retry can't fix it (the Postgres record is the to-do list; once it's gone, `list` no longer shows the document, so nobody knows to clean up). Misconception: the model would answer from the leftover vectors. In fact chunk text lives only in Postgres, so the real harm is failed lookups and wasted top-k slots, not wrong content. Nuance: our prefix listing *could* find them if someone re-ran delete with the ID.
+- Q2 (idempotency) waived by the user. Concept to revisit briefly in M2: idempotent = running it again has the same effect as once (re-running ingest/delete after a failure is safe).
+
+### M1 summary
+- Status: complete. All 10 steps implemented; acceptance passed against real Postgres + Pinecone (2026-12-31).
+- Recurring gap: precision about failure mechanics (what fails, where, what the user sees). Strong on testing rationale and transactions/atomicity.
+- Next action: user approval to start M2 (baseline RAG with citations).

@@ -34,6 +34,7 @@ class FakeVectorStore:
         self.vectors: dict[str, tuple[list[float], dict]] = {}
         self.fail_upsert = False
         self.fail_delete = False
+        self.hidden: set[str] = set()  # stored but not yet visible to list() (eventual consistency)
 
     def upsert(self, records):
         if self.fail_upsert:
@@ -42,7 +43,7 @@ class FakeVectorStore:
             self.vectors[r.id] = (r.values, r.metadata)
 
     def list_ids(self, prefix):
-        return sorted(i for i in self.vectors if i.startswith(prefix))
+        return sorted(i for i in self.vectors if i.startswith(prefix) and i not in self.hidden)
 
     def delete(self, ids):
         if self.fail_delete and ids:

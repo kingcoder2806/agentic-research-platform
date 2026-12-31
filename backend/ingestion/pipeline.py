@@ -6,6 +6,9 @@ Order of operations for one file (decisions D1, D8, D10):
   3. Postgres, one transaction: document row (status=pending) + replace its chunk rows
   4. Pinecone: upsert new vectors, then delete stale ones found by listing the ID prefix
   5. Postgres: status=indexed            (any failure in step 4 -> status=failed, re-raise)
+
+Deletion (decision D11) runs in the opposite order: Pinecone vectors first, then Postgres rows,
+so Postgres keeps the record of what still has to be cleaned up until the vectors are gone.
 """
 
 import logging
@@ -42,6 +45,14 @@ class IngestResult:
     action: IngestAction
     chunk_count: int
     stale_vectors_deleted: int = 0
+
+
+@dataclass(frozen=True)
+class DeleteResult:
+    document_id: uuid.UUID
+    source: str | None  # None if Postgres had no record of the document
+    found: bool
+    vectors_deleted: int
 
 
 def classify(session: Session, source: SourceFile) -> IngestAction:
@@ -105,6 +116,30 @@ def ingest_file(
     _set_status(session, source.document_id, DocumentStatus.INDEXED)
     logger.info("Ingested %s (%s): %d chunks", source.source, action, len(chunks))
     return IngestResult(source.document_id, source.source, action, len(chunks), len(stale))
+
+
+def delete_document(
+    document_id: uuid.UUID, *, session: Session, vector_store: VectorStore
+) -> DeleteResult:
+    """Remove a document from both stores. Idempotent: safe to re-run after any failure."""
+    document = session.get(Document, document_id)
+    pg_ids = set(session.scalars(select(Chunk.id).where(Chunk.document_id == document_id)))
+    # Union of both views: list() is eventually consistent and can miss vectors written moments
+    # ago, while Postgres can miss vectors orphaned by an earlier crash. Deleting an ID that
+    # doesn't exist is a no-op in Pinecone, so over-asking is harmless.
+    ids = sorted(pg_ids | set(vector_store.list_ids(prefix=f"{document_id}:")))
+
+    # Step 1: vectors. If this fails, Postgres is untouched and still lists the chunk IDs,
+    # so re-running delete finds them again.
+    vector_store.delete(ids)
+
+    # Step 2: Postgres. Chunk rows go with the document (ON DELETE CASCADE).
+    source = document.source if document else None
+    if document is not None:
+        session.delete(document)
+        session.commit()
+    logger.info("Deleted %s (%s): %d vector IDs removed", document_id, source, len(ids))
+    return DeleteResult(document_id, source, document is not None, len(ids))
 
 
 def _save_document_and_chunks(
