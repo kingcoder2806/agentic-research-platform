@@ -22,6 +22,8 @@ class Section:
 
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+# Heading attributes used by MkDocs and others: "## Title { #anchor }" -> "Title".
+_HEADING_ATTRIBUTES = re.compile(r"\s*\{\s*#[^}]*\}\s*$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -65,7 +67,7 @@ def _parse_markdown(text: str) -> list[Section]:
             sections.append(Section("\n".join(lines), heading=heading))
             # The heading line itself is not kept in the text: the chunker prefixes every
             # chunk of this section with the heading (decision D9).
-            heading, lines = match.group(2), []
+            heading, lines = _HEADING_ATTRIBUTES.sub("", match.group(2)), []
         else:
             lines.append(line)
     sections.append(Section("\n".join(lines), heading=heading))

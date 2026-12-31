@@ -24,6 +24,13 @@ class VectorStoreError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class VectorMatch:
+    id: str
+    score: float  # cosine similarity: higher is more similar
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class VectorRecord:
     id: str
     values: list[float]
@@ -38,6 +45,10 @@ class VectorStore(Protocol):
     def list_ids(self, prefix: str) -> list[str]: ...
 
     def delete(self, ids: Sequence[str]) -> None: ...
+
+    def query(
+        self, vector: list[float], *, top_k: int, filter: dict[str, Any] | None = None
+    ) -> list[VectorMatch]: ...
 
 
 def _client(settings: Settings) -> Pinecone:
@@ -110,3 +121,15 @@ class PineconeVectorStore:
     def delete(self, ids: Sequence[str]) -> None:
         for batch in batched(ids, DELETE_BATCH_SIZE):
             self.index.delete(ids=list(batch), namespace=self.namespace)
+
+    def query(
+        self, vector: list[float], *, top_k: int, filter: dict[str, Any] | None = None
+    ) -> list[VectorMatch]:
+        response = self.index.query(
+            vector=vector,
+            top_k=top_k,
+            namespace=self.namespace,
+            filter=filter,
+            include_metadata=True,
+        )
+        return [VectorMatch(m.id, m.score, m.metadata or {}) for m in response.matches]

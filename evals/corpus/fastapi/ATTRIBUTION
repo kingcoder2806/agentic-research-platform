@@ -1,0 +1,9 @@
+Evaluation corpus: a subset of the FastAPI tutorial documentation.
+
+Source:  https://github.com/fastapi/fastapi (docs/en/docs/tutorial/)
+Commit:  0a3e1fb457630be2825290c25cb681d915560c32 (2026-12-30)
+License: MIT, Copyright (c) Sebastián Ramírez (see LICENSE in this folder)
+
+Files are unmodified copies; "dependencies/index.md" is stored as "dependencies-index.md", etc.
+Code examples in the originals are include directives ({* ../../docs_src/... *}) that point to
+files not copied here, so the corpus contains prose only.

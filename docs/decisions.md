@@ -66,3 +66,14 @@ Format: context → alternatives → decision → consequences → revisit when.
 - **Why the union:** `list()` is eventually consistent and can miss vectors written seconds ago, and Postgres can miss vectors orphaned by an earlier crash. Deleting a missing ID is a no-op, so over-deleting is harmless.
 - **Consequences:** Delete is idempotent: re-running it on a deleted or unknown document is safe and also cleans up orphans. While a delete is partway done (vectors gone, rows still there), the document is temporarily missing from search but remains listed.
 - **Not done (possible later):** automatically pruning documents whose files were removed from disk during `ingest <folder>`; there is no soft-delete or undo.
+
+## D12 — M2 providers and evaluation corpus (M2, agreed)
+- **Generation:** OpenAI (one provider, key and budget shared with embeddings). The exact model will be checked against current docs in M2 part 2. Generation stays in one small module, so the provider can be swapped.
+- **Corpus:** 22 pages of the FastAPI tutorial docs (MIT), pinned to commit `0a3e1fb`, committed under `evals/corpus/fastapi/` with LICENSE and ATTRIBUTION. Chosen because it's Markdown (exercises heading-aware chunking) and full of exact identifiers (`Depends`, `HTTPException`), which makes the M3 lexical-vs-semantic comparison meaningful.
+- **Consequences:** Code examples are include directives in the originals, so the corpus is prose only. The parser now strips `{ #anchor }` heading attributes.
+
+## D13 — Retrieval and context building (M2 part 1)
+- **Retrieval:** embed the query with the same model; Pinecone top-k (default 5) with an optional `document_id $in` filter; load text from Postgres; drop orphan vectors and vectors whose metadata `content_hash` differs from Postgres (closes the D10 window).
+- **Context:** label chunks S1..Sn in rank order; add while they fit a 3,000-token budget, skipping (not truncating) chunks that don't fit; wrap each in `<source>` tags and neutralise tag-like text inside chunks (basic prompt-injection hygiene).
+- **Known limitation:** dropped matches reduce the result count below k (no over-fetch yet).
+- **Observation:** an unanswerable question ("deploy to Kubernetes") scored 0.672, higher than answerable ones (0.47–0.66), so a raw similarity threshold is not a reliable abstention signal on its own. This is input to the part 2 design.

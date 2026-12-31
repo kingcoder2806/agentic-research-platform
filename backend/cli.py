@@ -21,6 +21,8 @@ from backend.ingestion.pipeline import delete_document, ingest_file
 from backend.ingestion.source import SUPPORTED_TYPES, document_id_for
 from backend.ingestion.vector_store import PineconeVectorStore, ensure_index
 from backend.models import Chunk, Document
+from backend.retrieval.context import build_context, display_source
+from backend.retrieval.search import search
 
 
 def _expand(paths: list[str]) -> list[Path]:
@@ -105,6 +107,32 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_search(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    embedder = OpenAIEmbedder.from_settings(settings)
+    vector_store = PineconeVectorStore.from_settings(settings)
+    with SessionLocal() as session:
+        results = search(
+            args.query,
+            session=session,
+            embedder=embedder,
+            vector_store=vector_store,
+            top_k=args.k or settings.retrieval_top_k,
+        )
+    if not results:
+        print("No results.")
+        return 0
+    for rank, r in enumerate(results, start=1):
+        where = f"page {r.page}" if r.page else (r.section or "")
+        snippet = " ".join(r.text.split())[:160]
+        print(f"{rank}. {r.score:.3f}  {display_source(r.source)} | {where}\n   {snippet}…")
+    if args.context:
+        context = build_context(results, max_tokens=settings.context_max_tokens)
+        print(f"\n=== context ({context.token_count} tokens, {len(context.sources)} sources)")
+        print(context.text)
+    return 0
+
+
 def cmd_delete(args: argparse.Namespace) -> int:
     settings = get_settings()
     vector_store = PineconeVectorStore.from_settings(settings)
@@ -130,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("list", help="list ingested documents")
     show = commands.add_parser("show", help="show a document's chunks")
     show.add_argument("document_id")
+    find = commands.add_parser("search", help="semantic search over ingested chunks")
+    find.add_argument("query")
+    find.add_argument("-k", type=int, default=None, help="number of results")
+    find.add_argument("--context", action="store_true", help="also print the LLM context")
     remove = commands.add_parser("delete", help="delete a document from both stores")
     remove.add_argument("document", help="document ID or file path")
     args = parser.parse_args(argv)
@@ -144,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         "ingest": cmd_ingest,
         "list": cmd_list,
         "show": cmd_show,
+        "search": cmd_search,
         "delete": cmd_delete,
     }
     return handlers[args.command](args)

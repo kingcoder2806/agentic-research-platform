@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     pinecone_region: str = "us-east-1"
     pinecone_namespace: str = "documents"  # one namespace for now; per-user isolation comes in M6
 
+    # Retrieval (M2)
+    retrieval_top_k: int = 5
+    context_max_tokens: int = 3000  # token budget for the evidence given to the LLM
+
     @model_validator(mode="after")
     def _check_chunk_sizes(self) -> "Settings":
         if not 0 <= self.chunk_overlap_tokens < self.chunk_max_tokens:

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from backend.config import Settings
 from backend.ingestion.parsers import ParseError
 from backend.ingestion.pipeline import IngestAction, ingest_file
+from backend.ingestion.vector_store import VectorMatch
 from backend.models import Chunk, Document, DocumentStatus
 
 SETTINGS = Settings(
@@ -44,6 +45,18 @@ class FakeVectorStore:
 
     def list_ids(self, prefix):
         return sorted(i for i in self.vectors if i.startswith(prefix) and i not in self.hidden)
+
+    def query(self, vector, *, top_k, filter=None):
+        """Brute-force cosine similarity; supports the {"document_id": {"$in": [...]}} filter."""
+        allowed = set(filter["document_id"]["$in"]) if filter else None
+        scored = []
+        for vector_id, (values, metadata) in self.vectors.items():
+            if allowed is not None and metadata.get("document_id") not in allowed:
+                continue
+            dot = sum(a * b for a, b in zip(vector, values, strict=True))
+            norm = (sum(a * a for a in vector) * sum(b * b for b in values)) ** 0.5
+            scored.append(VectorMatch(vector_id, dot / norm if norm else 0.0, metadata))
+        return sorted(scored, key=lambda m: m.score, reverse=True)[:top_k]
 
     def delete(self, ids):
         if self.fail_delete and ids:

@@ -18,6 +18,8 @@ uv run python -m backend.cli create-index          # one-time; safe to re-run
 uv run python -m backend.cli ingest tests/fixtures # files or folders (.md, .txt, .pdf)
 uv run python -m backend.cli list                  # documents, status, chunk counts
 uv run python -m backend.cli show <document_id>    # a document's stored chunks
+uv run python -m backend.cli ingest evals/corpus/fastapi   # evaluation corpus (22 FastAPI docs pages)
+uv run python -m backend.cli search "question" [-k 5] [--context]
 uv run python -m backend.cli delete <id | path>    # remove from Pinecone + Postgres (path works even if the file is gone)
 ```
 

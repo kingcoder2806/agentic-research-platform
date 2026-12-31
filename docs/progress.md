@@ -62,3 +62,13 @@
 - Status: complete. All 10 steps implemented; acceptance passed against real Postgres + Pinecone (2026-12-31).
 - Recurring gap: precision about failure mechanics (what fails, where, what the user sees). Strong on testing rationale and transactions/atomicity.
 - Next action: user approval to start M2 (baseline RAG with citations).
+
+### M2 — Baseline RAG with citations
+- Plan: 2 parts / 2 commits. Part 1 = steps 1–5 (corpus, query embedding, top-k, Postgres hydration, context). Part 2 = steps 6–10 (generation, citation validation, abstention, `ask`, evaluation baseline).
+- Decisions: OpenAI for generation; FastAPI docs subset as corpus (D12).
+
+#### M2 part 1 — find the evidence
+- Status: awaiting review + quiz
+- Implemented: corpus (22 FastAPI pages, pinned, MIT attribution); parser strips heading anchors; `VectorStore.query`; `backend/retrieval/search.py` (`search`: embed → top-k → hydrate from Postgres, drop orphans/stale hashes); `backend/retrieval/context.py` (`build_context`: labels, token budget, tag neutralisation); CLI `search`; retrieval settings.
+- Tests run and results: 73 passed, 2 deselected; ruff clean. Mutation checks: removing the hash check fails the stale-vector test; removing escaping fails the injection test.
+- Real run (2026-12-31): removed the 3 demo fixtures from the index; ingested 22 pages → 340 chunks (~48.6k tokens, ~$0.001). Sample searches ranked the right page first. The unanswerable Kubernetes question scored highest (0.672).

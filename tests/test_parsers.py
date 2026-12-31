@@ -73,3 +73,13 @@ def test_non_utf8_text_is_rejected(tmp_path):
     path.write_bytes("café".encode("latin-1"))
     with pytest.raises(ParseError, match="UTF-8"):
         parse(load_source(path))
+
+
+def test_heading_anchor_attributes_are_stripped(tmp_path):
+    path = tmp_path / "doc.md"
+    path.write_text(
+        "# Dependencies { #dependencies }\n\nText.\n\n## First Steps {#first-steps}\n\nMore."
+    )
+    sections = parse(load_source(path))
+
+    assert [s.heading for s in sections] == ["Dependencies", "First Steps"]
